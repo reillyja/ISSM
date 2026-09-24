@@ -37,7 +37,11 @@
 #define EPLMasking			24 /*Profiling MPISerial */
 #define EPLMatrices			25 /*Profiling MPISerial */
 #define EPLUpdate				26 /*Profiling MPISerial */
-#define MAXPROFSIZE			27 /*Used to initialize static arrays*/
+#define LEVELSETSLOPECORE  27 /*Profiling level-set slope projection */
+#define EXTRAPOLATIONCORE  28 /*Profiling moving-front extrapolation */
+#define LEVELSETCORE       29 /*Profiling level-set transport */
+#define MATRIXASSEMBLY     30 /*Profiling system matrix assembly */
+#define MAXPROFSIZE        31 /*Used to initialize static arrays*/
 
 class Profiler: public Object{
 

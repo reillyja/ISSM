@@ -5422,14 +5422,14 @@ void       Tria::SetElementInput(int enum_in,IssmDouble value){/*{{{*/
 void       Tria::SetElementInput(Inputs* inputs,int enum_in,IssmDouble value){/*{{{*/
 
 	_assert_(inputs);
-	inputs->SetTriaInput(enum_in,P0Enum,this->lid,value);
+	inputs->SetTriaInput(enum_in,P0Enum,this->lid,1,&value);
 
 }
 /*}}}*/
 void       Tria::SetElementInput(int enum_in,IssmDouble value,int type){/*{{{*/
 
 	if(type==P0Enum){
-		this->inputs->SetTriaInput(enum_in,P0Enum,this->lid,value);
+		this->inputs->SetTriaInput(enum_in,P0Enum,this->lid,1,&value);
 	}
 	else if(type==P1Enum){
 		IssmDouble values[3]; 

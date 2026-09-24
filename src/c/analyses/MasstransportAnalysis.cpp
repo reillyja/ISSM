@@ -5,8 +5,194 @@
 #include "../modules/modules.h"
 #include "../classes/Inputs/TransientInput.h"
 
+#include <iomanip>
+
 #define FINITEELEMENT P1Enum
 //#define MELTPERTURBATION
+
+/* M19 basal-mass ledger. Positive values are ice mass removed by basal melt. */
+static IssmDouble m19_basal_standard_kg = 0.;
+static IssmDouble m19_basal_selected_kg = 0.;
+static IssmDouble m20_floating_assembled_kg = 0.;
+static IssmDouble m20_grounded_assembled_kg = 0.;
+static IssmDouble m20_fractional_proxy_kg = 0.;
+static IssmDouble m19_thickness_floor_kg = 0.;
+static int m19_assembly_samples = 0;
+static int m19_postsolve_samples = 0;
+static int m19_melt_style = -1;
+static int m19_stabilization = -1;
+static bool m20_step_active = false;
+static IssmDouble m20_step_floating_kg = 0.;
+static IssmDouble m20_step_grounded_kg = 0.;
+static IssmDouble m20_step_standard_kg = 0.;
+static IssmDouble m20_step_selected_kg = 0.;
+static IssmDouble m20_step_fractional_proxy_kg = 0.;
+static IssmDouble m20_step_rule_expected_kg = 0.;
+static IssmDouble m20_step_start_seconds = 0.;
+static IssmDouble m20_step_end_seconds = 0.;
+static int m20_step_id = -1;
+static int m20_step_expected_elements = 0;
+static int m20_step_element_visits = 0;
+static int m20_step_ice_absent_elements = 0;
+static int m20_step_fully_floating_elements = 0;
+static int m20_step_partial_elements = 0;
+static int m20_step_fully_grounded_elements = 0;
+
+extern "C" void M19_ResetMasstransportLedger(){/*{{{*/
+	m19_basal_standard_kg = 0.;
+	m19_basal_selected_kg = 0.;
+	m20_floating_assembled_kg = 0.;
+	m20_grounded_assembled_kg = 0.;
+	m20_fractional_proxy_kg = 0.;
+	m19_thickness_floor_kg = 0.;
+	m19_assembly_samples = 0;
+	m19_postsolve_samples = 0;
+	m19_melt_style = -1;
+	m19_stabilization = -1;
+	m20_step_active = false;
+}/*}}}*/
+
+extern "C" void M19_GetMasstransportLedger(IssmDouble* basal_standard_kg,
+		IssmDouble* basal_selected_kg, IssmDouble* floating_assembled_kg,
+		IssmDouble* grounded_assembled_kg, IssmDouble* fractional_proxy_kg,
+		IssmDouble* thickness_floor_kg,
+		int* assembly_samples, int* postsolve_samples, int* melt_style,
+		int* stabilization){/*{{{*/
+	*basal_standard_kg = m19_basal_standard_kg;
+	*basal_selected_kg = m19_basal_selected_kg;
+	*floating_assembled_kg = m20_floating_assembled_kg;
+	*grounded_assembled_kg = m20_grounded_assembled_kg;
+	*fractional_proxy_kg = m20_fractional_proxy_kg;
+	*thickness_floor_kg = m19_thickness_floor_kg;
+	*assembly_samples = m19_assembly_samples;
+	*postsolve_samples = m19_postsolve_samples;
+	*melt_style = m19_melt_style;
+	*stabilization = m19_stabilization;
+}/*}}}*/
+
+void M20_BeginMasstransportStep(FemModel* femmodel){/*{{{*/
+	if(m20_step_active) _error_("M20 basal-mass ledger found a nested mass-transport step");
+
+	int stabilization;
+	IssmDouble dt;
+	femmodel->parameters->FindParam(&stabilization,MasstransportStabilizationEnum);
+	if(stabilization==3 || stabilization==4){
+		_error_("M20 basal-mass ledger does not support "
+			<<EnumToStringx(MasstransportStabilizationEnum)<<"="<<stabilization
+			<<"; DG and FCT require dedicated operator instrumentation");
+	}
+	femmodel->parameters->FindParam(&m20_step_end_seconds,TimeEnum);
+	femmodel->parameters->FindParam(&dt,TimesteppingTimeStepEnum);
+	femmodel->parameters->FindParam(&m20_step_id,StepEnum);
+	m20_step_start_seconds = m20_step_end_seconds-dt;
+	m20_step_floating_kg = 0.;
+	m20_step_grounded_kg = 0.;
+	m20_step_standard_kg = 0.;
+	m20_step_selected_kg = 0.;
+	m20_step_fractional_proxy_kg = 0.;
+	m20_step_rule_expected_kg = 0.;
+	m20_step_expected_elements = 0;
+	m20_step_element_visits = 0;
+	m20_step_ice_absent_elements = 0;
+	m20_step_fully_floating_elements = 0;
+	m20_step_partial_elements = 0;
+	m20_step_fully_grounded_elements = 0;
+
+	for(Object* & object : femmodel->elements->objects){
+		Element* element=xDynamicCast<Element*>(object);
+		if(!element->IsIceInElement()){
+			m20_step_ice_absent_elements++;
+			continue;
+		}
+		if(!element->IsOnBase()) continue;
+		m20_step_expected_elements++;
+
+		Element* basalelement = element->SpawnBasalElement();
+		IssmDouble* xyz_list = NULL;
+		basalelement->GetVerticesCoordinates(&xyz_list);
+		IssmDouble phi=basalelement->GetGroundedPortion(xyz_list);
+		if(phi<=0.) m20_step_fully_floating_elements++;
+		else if(phi>=1.) m20_step_fully_grounded_elements++;
+		else m20_step_partial_elements++;
+
+		int melt_style;
+		basalelement->FindParam(&melt_style,GroundinglineMeltInterpolationEnum);
+		IssmDouble eligibility;
+		if(melt_style==NoMeltOnPartiallyFloatingEnum){
+			eligibility=(phi<0.00000001 ? 1. : 0.);
+		}
+		else if(melt_style==FullMeltOnPartiallyFloatingEnum){
+			eligibility=(phi<0.99999999 ? 1. : 0.);
+		}
+		else if(melt_style==SubelementMelt1Enum){
+			eligibility=(phi>0.999999999 ? 0. : 1.-phi);
+		}
+		else{
+			_error_("M20 independent per-step rule diagnostic does not support "
+				<<EnumToStringx(melt_style));
+		}
+		Input* fmb_input=basalelement->GetInput(BasalforcingsFloatingiceMeltingRateEnum);
+		_assert_(fmb_input);
+		IssmDouble rho_ice=basalelement->FindParam(MaterialsRhoIceEnum);
+		Gauss* gauss=basalelement->NewGauss(3);
+		while(gauss->next()){
+			IssmDouble Jdet,fmb;
+			basalelement->JacobianDeterminant(&Jdet,xyz_list,gauss);
+			fmb_input->GetInputValue(&fmb,gauss);
+			m20_step_rule_expected_kg += rho_ice*Jdet*gauss->weight*dt*fmb*eligibility;
+		}
+		delete gauss;
+		xDelete<IssmDouble>(xyz_list);
+		if(basalelement->IsSpawnedElement()){
+			basalelement->DeleteMaterials();
+			delete basalelement;
+		}
+	}
+	m20_step_active = true;
+}/*}}}*/
+
+void M20_EndMasstransportStep(){/*{{{*/
+	if(!m20_step_active) _error_("M20 basal-mass ledger ended an inactive mass-transport step");
+
+	IssmDouble local_values[6] = {m20_step_floating_kg,m20_step_grounded_kg,
+		m20_step_standard_kg,m20_step_selected_kg,m20_step_fractional_proxy_kg,
+		m20_step_rule_expected_kg};
+	IssmDouble global_values[6];
+	int local_counts[6] = {m20_step_expected_elements,m20_step_element_visits,
+		m20_step_ice_absent_elements,m20_step_fully_floating_elements,
+		m20_step_partial_elements,m20_step_fully_grounded_elements};
+	int global_counts[6];
+	ISSM_MPI_Allreduce(local_values,global_values,6,ISSM_MPI_DOUBLE,ISSM_MPI_SUM,IssmComm::GetComm());
+	ISSM_MPI_Allreduce(local_counts,global_counts,6,ISSM_MPI_INT,ISSM_MPI_SUM,IssmComm::GetComm());
+	if(global_counts[0]!=global_counts[1]){
+		_error_("M20 basal-mass ledger expected "<<global_counts[0]
+			<<" owned ice/base element visits but observed "<<global_counts[1]);
+	}
+	if(global_counts[3]+global_counts[4]+global_counts[5]!=global_counts[0]){
+		_error_("M20 basal-mass grounding classes do not cover the assembled elements");
+	}
+	_printf0_(std::setprecision(17)<<"M20_BASAL_STEP_LEDGER step="<<m20_step_id
+		<<" start_seconds="<<m20_step_start_seconds
+		<<" end_seconds="<<m20_step_end_seconds
+		<<" expected_owned_ice_base_elements="<<global_counts[0]
+		<<" assembled_element_visits="<<global_counts[1]
+		<<" ice_absent_elements="<<global_counts[2]
+		<<" fully_floating_elements="<<global_counts[3]
+		<<" partially_grounded_elements="<<global_counts[4]
+		<<" fully_grounded_elements="<<global_counts[5]
+		<<" floating_assembled_kg="<<global_values[0]
+		<<" grounded_assembled_kg="<<global_values[1]
+		<<" standard_kg="<<global_values[2]
+		<<" selected_kg="<<global_values[3]
+		<<" fractional_floating_proxy_kg="<<global_values[4]
+		<<" rule_expected_kg="<<global_values[5]
+		<<" melt_style="<<m19_melt_style
+		<<" melt_style_name="<<EnumToStringx(m19_melt_style)
+		<<" stabilization="<<m19_stabilization
+		<<" solver_name=CG_linear"
+		<<" ownership=owned_elements mask_time=assembly_time invocation=mass_transport_linear\n");
+	m20_step_active = false;
+}/*}}}*/
 
 /*Model processing*/
 void MasstransportAnalysis::CreateConstraints(Constraints* constraints,IoModel* iomodel){/*{{{*/
@@ -674,6 +860,7 @@ ElementVector* MasstransportAnalysis::CreatePVectorCG(Element* element){/*{{{*/
 	IssmDouble  fraction1,fraction2;
 	IssmDouble  Jdet,dt,intrusiondist_avg;
 	IssmDouble  ms,mb,gmb,fmb,thickness,fmb_pert,gldistance;
+	IssmDouble  floating_mb,grounded_mb;
 	IssmDouble  vx,vy,vel,dvxdx,dvydy,xi,h,tau;
 	IssmDouble  dvx[2],dvy[2];
 	IssmDouble  gllevelset,phi=1.;
@@ -714,10 +901,19 @@ ElementVector* MasstransportAnalysis::CreatePVectorCG(Element* element){/*{{{*/
 	Input* vxaverage_input  = element->GetInput(VxAverageEnum);						 _assert_(vxaverage_input);
 	Input* vyaverage_input  = element->GetInput(VyAverageEnum);						 _assert_(vyaverage_input);
 
+	IssmDouble rho_ice = element->FindParam(MaterialsRhoIceEnum);
+	if(m19_melt_style < 0) m19_melt_style = melt_style;
+	else if(m19_melt_style != melt_style) m19_melt_style = -2;
+	if(m19_stabilization < 0) m19_stabilization = stabilization;
+	else if(m19_stabilization != stabilization) m19_stabilization = -2;
+
 	h=element->CharacteristicLength();
 
 	/*Recover portion of element that is grounded*/
 	phi=element->GetGroundedPortion(xyz_list);
+	if(!m20_step_active) _error_("M20 basal-mass assembly occurred outside an active step");
+	#pragma omp atomic
+	m20_step_element_visits += 1;
 	if(melt_style==SubelementMelt2Enum){
 		element->GetGroundedPart(&point1,&fraction1,&fraction2,&mainlyfloating,MaskOceanLevelsetEnum,0);
 	    gauss = element->NewGauss(point1,fraction1,fraction2,3);
@@ -735,6 +931,8 @@ ElementVector* MasstransportAnalysis::CreatePVectorCG(Element* element){/*{{{*/
 
 	/* Start  looping on the number of gaussian points: */
 	while(gauss->next()){
+		floating_mb = 0.;
+		grounded_mb = 0.;
 
 		element->JacobianDeterminant(&Jdet,xyz_list,gauss);
 		element->NodalFunctions(basis,gauss);
@@ -749,46 +947,98 @@ ElementVector* MasstransportAnalysis::CreatePVectorCG(Element* element){/*{{{*/
 		thickness_input->GetInputValue(&thickness,gauss);
 
 		if(melt_style==SubelementMelt1Enum){
-			if (phi>0.999999999) mb=gmb;
-			else mb=(1-phi)*fmb+phi*gmb; // phi is the fraction of grounded ice so (1-phi) is floating
+			if (phi>0.999999999) grounded_mb=gmb;
+			else{
+				floating_mb=(1-phi)*fmb;
+				grounded_mb=phi*gmb;
+			}
 		}
 		else if(melt_style==SubelementMelt2Enum){
-			if(gllevelset>0.) mb=gmb;
-			else mb=fmb;
+			if(gllevelset>0.) grounded_mb=gmb;
+			else floating_mb=fmb;
 		}
 		else if(melt_style==NoMeltOnPartiallyFloatingEnum){
 			if (phi<0.00000001){
-				mb=fmb;
+				floating_mb=fmb;
 				#ifdef MELTPERTURBATION
-				mb += +fmb_pert;
+				floating_mb += +fmb_pert;
 				#endif
 			}
-			else mb=gmb;
+			else grounded_mb=gmb;
 		}
 		else if(melt_style==FullMeltOnPartiallyFloatingEnum){
-			if (phi<0.99999999) mb=fmb;
-			else mb=gmb;
+			if (phi<0.99999999) floating_mb=fmb;
+			else grounded_mb=gmb;
 		}
 		else if(melt_style==IntrusionMeltEnum){
 			Input* gldistance_input = element->GetInput(DistanceToGroundinglineEnum);              	_assert_(gldistance_input); 
 			gldistance_input->GetInputValue(&gldistance,gauss);
 			if(intrusiondist_avg==0){
-				if(gllevelset>0.) mb=gmb;
-				else mb=fmb;
+				if(gllevelset>0.) grounded_mb=gmb;
+				else floating_mb=fmb;
 			}
 			else if(gldistance>intrusiondist_avg) {
-				mb=gmb;
+				grounded_mb=gmb;
 			}
 			else if(gldistance<=intrusiondist_avg && gldistance>0) {
-				mb=fmb*(1-gldistance/intrusiondist_avg); 
+				floating_mb=fmb*(1-gldistance/intrusiondist_avg);
 			}
 			else{
-				mb=fmb;
+				floating_mb=fmb;
 			}
 		}
 		else{
 			_error_("melt interpolation "<<EnumToStringx(melt_style)<<" not implemented yet");
 		}
+		mb=floating_mb+grounded_mb;
+
+		/* This is the basal part of the same quadrature assembly below. The
+		 * selected total includes the SUPG test-function factor when active. */
+		IssmDouble standard_mass = rho_ice*Jdet*gauss->weight*dt*mb;
+		IssmDouble floating_mass = rho_ice*Jdet*gauss->weight*dt*floating_mb;
+		IssmDouble grounded_mass = rho_ice*Jdet*gauss->weight*dt*grounded_mb;
+		IssmDouble fractional_proxy_mass = rho_ice*Jdet*gauss->weight*dt*(1.-phi)*fmb;
+		IssmDouble selected_factor = 1.;
+		if(stabilization==5){
+			element->NodalFunctionsDerivatives(dbasis,xyz_list,gauss);
+			vxaverage_input->GetInputAverage(&vx);
+			vyaverage_input->GetInputAverage(&vy);
+			vxaverage_input->GetInputDerivativeValue(&dvx[0],xyz_list,gauss);
+			vyaverage_input->GetInputDerivativeValue(&dvy[0],xyz_list,gauss);
+			vel=sqrt(vx*vx+vy*vy)+1.e-8;
+			xi=1.;
+			tau=xi*h/(2*vel);
+			dvxdx=dvx[0];
+			dvydy=dvy[1];
+			selected_factor = 0.;
+			for(int i=0;i<numnodes;i++){
+				selected_factor += basis[i] + tau*vx*dbasis[0*numnodes+i]
+					+ tau*vy*dbasis[1*numnodes+i]
+					+ tau*basis[i]*(dvxdx+dvydy);
+			}
+		}
+		#pragma omp atomic
+		m19_basal_standard_kg += standard_mass;
+		#pragma omp atomic
+		m19_basal_selected_kg += standard_mass*selected_factor;
+		#pragma omp atomic
+		m20_floating_assembled_kg += floating_mass;
+		#pragma omp atomic
+		m20_grounded_assembled_kg += grounded_mass;
+		#pragma omp atomic
+		m20_fractional_proxy_kg += fractional_proxy_mass;
+		#pragma omp atomic
+		m20_step_floating_kg += floating_mass;
+		#pragma omp atomic
+		m20_step_grounded_kg += grounded_mass;
+		#pragma omp atomic
+		m20_step_standard_kg += standard_mass;
+		#pragma omp atomic
+		m20_step_selected_kg += standard_mass*selected_factor;
+		#pragma omp atomic
+		m20_step_fractional_proxy_kg += fractional_proxy_mass;
+		#pragma omp atomic
+		m19_assembly_samples += 1;
 
 		IssmDouble factor = Jdet*gauss->weight*(thickness+dt*(ms-mb));
 		for(int i=0;i<numnodes;i++) pe->values[i]+=factor*basis[i];
@@ -974,6 +1224,32 @@ void           MasstransportAnalysis::InputUpdateFromSolution(IssmDouble* soluti
 	element->AddBasalInput(ThicknessEnum,newthickness,element->GetElementType());
 	element->AddBasalInput(ThicknessResidualEnum,thicknessresidual,element->GetElementType());
 
+	/* The minimum-thickness floor is a post-solve inventory correction, not a
+	 * basal source. Integrate it separately on the selected 2-D mesh. */
+	int domaintype;
+	element->FindParam(&domaintype,DomainTypeEnum);
+	if(domaintype==Domain2DhorizontalEnum){
+		IssmDouble* xyz_list = NULL;
+		IssmDouble rho_ice = element->FindParam(MaterialsRhoIceEnum);
+		IssmDouble* basis = xNew<IssmDouble>(numnodes);
+		IssmDouble Jdet;
+		element->GetVerticesCoordinates(&xyz_list);
+		Gauss* gauss = element->NewGauss(2);
+		while(gauss->next()){
+			element->JacobianDeterminant(&Jdet,xyz_list,gauss);
+			element->NodalFunctions(basis,gauss);
+			IssmDouble residual = 0.;
+			for(int i=0;i<numnodes;i++) residual += thicknessresidual[i]*basis[i];
+			#pragma omp atomic
+			m19_thickness_floor_kg += rho_ice*Jdet*gauss->weight*residual;
+			#pragma omp atomic
+			m19_postsolve_samples += 1;
+		}
+		delete gauss;
+		xDelete<IssmDouble>(basis);
+		xDelete<IssmDouble>(xyz_list);
+	}
+
 	xDelete<int>(doflist);
 	xDelete<IssmDouble>(newthickness);
  	xDelete<IssmDouble>(thicknessresidual);
@@ -981,7 +1257,7 @@ void           MasstransportAnalysis::InputUpdateFromSolution(IssmDouble* soluti
 	/*Update bed and surface accordingly*/
 
 	/*Get basal element*/
-	int domaintype; element->FindParam(&domaintype,DomainTypeEnum);
+	element->FindParam(&domaintype,DomainTypeEnum);
 	Element* basalelement=element;
 	if(domaintype!=Domain2DhorizontalEnum) basalelement = element->SpawnBasalElement();
 

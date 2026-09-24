@@ -10,6 +10,8 @@
 #include "../solutionsequences/solutionsequences.h"
 #include "../classes/Inputs/TransientInput.h"
 void SolidEarthIceUpdates(FemModel* femmodel);
+void M20_BeginMasstransportStep(FemModel* femmodel);
+void M20_EndMasstransportStep();
 void masstransport_core(FemModel* femmodel){ /*{{{*/
 
 	/*Start profiler*/
@@ -39,6 +41,7 @@ void masstransport_core(FemModel* femmodel){ /*{{{*/
 
 	/*Transport mass or free surface*/
 	if(isFS && isfreesurface){
+		_error_("M20 basal-mass ledger does not support the free-surface mass-transport path");
 		if(VerboseSolution()) _printf0_("   call free surface computational core\n");
 		femmodel->SetCurrentConfiguration(FreeSurfaceBaseAnalysisEnum);
 		solutionsequence_linear(femmodel);
@@ -67,6 +70,7 @@ void masstransport_core(FemModel* femmodel){ /*{{{*/
 		InputDuplicatex(femmodel,ThicknessEnum,ThicknessOldEnum);
 		InputDuplicatex(femmodel,BaseEnum,BaseOldEnum);
 		InputDuplicatex(femmodel,SurfaceEnum,SurfaceOldEnum);
+		M20_BeginMasstransportStep(femmodel);
 		if(stabilization==4){
 			solutionsequence_fct(femmodel);
 		}
@@ -78,6 +82,7 @@ void masstransport_core(FemModel* femmodel){ /*{{{*/
 			//	femmodel->ThicknessAverage();
 			//}
 		}
+		M20_EndMasstransportStep();
 		SolidEarthIceUpdates(femmodel);
 
 		femmodel->parameters->SetParam(ThicknessEnum,InputToExtrudeEnum);

@@ -48,7 +48,9 @@ void movingfront_core(FemModel* femmodel){
 	}
 
 	/* smoothen slope of lsf for computation of normal on ice domain*/
+	femmodel->profiler->Start(LEVELSETSLOPECORE);
 	levelsetfunctionslope_core(femmodel);
+	femmodel->profiler->Stop(LEVELSETSLOPECORE);
 
 	/* compute the maximal velocity over the whole domain */
 	if(isstressbalance){
@@ -70,12 +72,14 @@ void movingfront_core(FemModel* femmodel){
 	}
 
 	/* extrapolate */
+	femmodel->profiler->Start(EXTRAPOLATIONCORE);
 	analysis = new ExtrapolationAnalysis();
 	for(int iv=0;iv<extrapol_vars.size();iv++){
 		femmodel->parameters->SetParam(extrapol_vars[iv],ExtrapolationVariableEnum); 
 		analysis->Core(femmodel);
 	}
 	delete analysis;	
+	femmodel->profiler->Stop(EXTRAPOLATIONCORE);
 
 	/* start the work from here */
 	if(VerboseSolution()) _printf0_("   computing calving and undercutting\n");
@@ -99,9 +103,11 @@ void movingfront_core(FemModel* femmodel){
 	MovingFrontalVelx(femmodel);
 
 	/* solve level set equation */
+	femmodel->profiler->Start(LEVELSETCORE);
 	LevelsetAnalysis lsanalysis;
 	lsanalysis.Core(femmodel);
 	lsanalysis.PostProcess(femmodel);
+	femmodel->profiler->Stop(LEVELSETCORE);
 
 	/*Kill ice berg to avoid free body motion*/
 	if(killicebergs){
