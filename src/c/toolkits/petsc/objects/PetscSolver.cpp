@@ -16,6 +16,17 @@
 #include "../../../shared/Enum/Enum.h"
 #include "../../../shared/io/Print/Print.h"
 #include "../../../shared/Numerics/recast.h"
+#include "../../../classes/Params/Parameters.h"
+#include "../../../classes/Params/Parameters.h"
+
+#include <cstdlib>
+#include <set>
+
+static bool MatrixProfilingEnabled(){/*{{{*/
+	const char* value = getenv("ISSM_NUOPC_PROFILE");
+	return value && (strcmp(value,"1") == 0 || strcmp(value,"true") == 0 ||
+		strcmp(value,"TRUE") == 0 || strcmp(value,"on") == 0 || strcmp(value,"ON") == 0);
+}/*}}}*/
 
 void	PetscSolve(PetscVec<IssmDouble>** puf, PetscMat<IssmDouble>* Kff, PetscVec<IssmDouble>* pf, PetscVec<IssmDouble>* uf0,PetscVec<IssmDouble>* df, Parameters* parameters) { /*{{{*/
 
@@ -72,6 +83,25 @@ void	SolverxPetsc(PVec* puf, PMat Kff, PVec pf, PVec uf0,PVec df, Parameters* pa
 	/*First, check that f-set is not NULL, i.e. model is fully constrained:*/ 
 	_assert_(Kff);
 	MatGetSize(Kff,&global_m,&global_n); _assert_(global_m==global_n);
+	if(MatrixProfilingEnabled()){
+		int configuration_type;
+		parameters->FindParam(&configuration_type,ConfigurationTypeEnum);
+		static std::set<int> reported_configurations;
+		if(reported_configurations.insert(configuration_type).second){
+			int ownership_start,ownership_end;
+			MatInfo matrix_info;
+			MatGetLocalSize(Kff,&local_m,&local_n);
+			MatGetOwnershipRange(Kff,&ownership_start,&ownership_end);
+			MatGetInfo(Kff,MAT_LOCAL,&matrix_info);
+			_printf_("ISSM_MATRIX_OWNERSHIP rank=" << IssmComm::GetRank()
+				<< " analysis=" << EnumToStringx(configuration_type)
+				<< " global_rows=" << global_m
+				<< " local_rows=" << local_m
+				<< " ownership_start=" << ownership_start
+				<< " ownership_end=" << ownership_end
+				<< " local_nz_used=" << matrix_info.nz_used << "\n");
+		}
+	}
 	if(!global_n){
 		*puf=NewVec<PVec>(0,IssmComm::GetComm()); return;
 	}

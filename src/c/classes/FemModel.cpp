@@ -1018,7 +1018,36 @@ void FemModel::Solve(void){/*{{{*/
 		if(profiler->Used(STRESSBALANCECORE)) _printf0_("   "<<setw(40)<<left<<"Stress balance core elapsed time:"<<setw(7)<<setprecision(6)<<profiler->TotalTime(STRESSBALANCECORE) << " sec\n");
 		if(profiler->Used(DAMAGECORE)) _printf0_("   "<<setw(40)<<left<<"Damage core elapsed time:"<<setw(7)<<setprecision(6)<<profiler->TotalTime(DAMAGECORE) << " sec\n");
 		if(profiler->Used(MOVINGFRONTCORE)) _printf0_("   "<<setw(40)<<left<<"Moving front core elapsed time:"<<setw(7)<<setprecision(6)<<profiler->TotalTime(MOVINGFRONTCORE) << " sec\n");
+		if(profiler->Used(LEVELSETSLOPECORE)) _printf0_("   "<<setw(40)<<left<<"Level-set slope elapsed time:"<<setw(7)<<setprecision(6)<<profiler->TotalTime(LEVELSETSLOPECORE) << " sec\n");
+		if(profiler->Used(EXTRAPOLATIONCORE)) _printf0_("   "<<setw(40)<<left<<"Extrapolation elapsed time:"<<setw(7)<<setprecision(6)<<profiler->TotalTime(EXTRAPOLATIONCORE) << " sec\n");
+		if(profiler->Used(LEVELSETCORE)) _printf0_("   "<<setw(40)<<left<<"Level-set transport elapsed time:"<<setw(7)<<setprecision(6)<<profiler->TotalTime(LEVELSETCORE) << " sec\n");
 		if(profiler->Used(MASSTRANSPORTCORE)) _printf0_("   "<<setw(40)<<left<<"Mass transport core elapsed time:"<<setw(7)<<setprecision(6)<<profiler->TotalTime(MASSTRANSPORTCORE) << " sec\n");
+		if(profiler->Used(MATRIXASSEMBLY)) _printf0_("   "<<setw(40)<<left<<"Matrix assembly elapsed time:"<<setw(7)<<setprecision(6)<<profiler->TotalTime(MATRIXASSEMBLY) << " sec\n");
+
+		/*Milestone-13 profiling: report component-rank imbalance without
+		 *printing one full profiler table per rank.*/
+		const int rank_profile_tags[] = {MPROCESSOR,CORE,SOLVER,STRESSBALANCECORE,
+			MOVINGFRONTCORE,LEVELSETSLOPECORE,EXTRAPOLATIONCORE,LEVELSETCORE,
+			MASSTRANSPORTCORE,MATRIXASSEMBLY};
+		const char* rank_profile_names[] = {"initialization","core","solver","stress_balance",
+			"moving_front","levelset_slope","extrapolation","levelset_transport",
+			"mass_transport","matrix_assembly"};
+		for(int profile_index=0;profile_index<10;profile_index++){
+			IssmPDouble local_time = profiler->Used(rank_profile_tags[profile_index]) ?
+				profiler->TotalTime(rank_profile_tags[profile_index]) : 0.;
+			IssmPDouble min_time = 0.;
+			IssmPDouble max_time = 0.;
+			IssmPDouble sum_time = 0.;
+			ISSM_MPI_Reduce(&local_time,&min_time,1,ISSM_MPI_PDOUBLE,ISSM_MPI_MIN,0,IssmComm::GetComm());
+			ISSM_MPI_Reduce(&local_time,&max_time,1,ISSM_MPI_PDOUBLE,ISSM_MPI_MAX,0,IssmComm::GetComm());
+			ISSM_MPI_Reduce(&local_time,&sum_time,1,ISSM_MPI_PDOUBLE,ISSM_MPI_SUM,0,IssmComm::GetComm());
+			if(IssmComm::GetRank()==0 && max_time>0.){
+				_printf0_("ISSM_PROFILE_RANK_STATS phase=" << rank_profile_names[profile_index]
+					<< " min_seconds=" << min_time
+					<< " avg_seconds=" << sum_time/IssmComm::GetSize()
+					<< " max_seconds=" << max_time << "\n");
+			}
+		}
 		if(profiler->Used(SMBCORE)) _printf0_("   "<<setw(40)<<left<<"SMB core elapsed time:"<<setw(7)<<setprecision(6)<<profiler->TotalTime(SMBCORE) << " sec\n");
 		if(profiler->Used(GROUNDINGLINECORE)) _printf0_("   "<<setw(40)<<left<<"Groundingline migration core elapsed time:"<<setw(7)<<setprecision(6)<<profiler->TotalTime(GROUNDINGLINECORE) << " sec\n");
 		if(profiler->Used(ESACORE)) _printf0_("   "<<setw(40)<<left<<"ESA core elapsed time:"<<setw(7)<<setprecision(6)<<profiler->TotalTime(ESACORE) << " sec\n");

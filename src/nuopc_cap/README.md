@@ -27,11 +27,19 @@ This first version is intentionally small:
    - `model_name`
    - `solution_name` (optional, defaults to `TransientSolution`)
    - `write_restart` (optional, `true` or `false`)
+   - `restart_directory`, `restart_pointer`, and `restart_basename` (optional;
+     together select component-managed rank checkpoints and an atomic,
+     versioned pointer record)
+   - `restart_interval_steps` (optional, defaults to zero; write a checkpoint
+     every selected number of GLC advances in addition to the final checkpoint)
    - `require_melt_import` (optional, defaults to `true`; set `false` for
      co-scheduled smoke tests that intentionally leave melt unconnected and
      use zero melt)
    - `melt_diagnostics` and `melt_diagnostics_interval` (optional; emit
      received and retained melt summaries every selected advance)
+   - `status_diagnostics_interval` (optional, defaults to zero; emit advance
+     and geometry summaries at the selected interval while startup, restart,
+     finalization, and error messages remain unconditional)
    - `issm_advance_seconds` (optional; overrides only the duration advanced by
      ISSM, while preserving the NUOPC component clock for labelled sensitivity
      experiments)
@@ -47,5 +55,8 @@ This first version is intentionally small:
 - an active melt import requires the generic prescribed `basalforcings` model
   (`FloatingMeltRateEnum`); analytic melt parameterisations would overwrite
   the imported value during basal-mass-balance evaluation
+- floating/grounded exports and basal-melt eligibility use ISSM's native
+  `MaskOceanLevelset` (`< 0` floating, `>= 0` grounded for this categorical
+  first version), rather than an ocean-side base/bed flotation reconstruction
 - PETSc ownership still follows the ISSM runtime pattern, so this first version
   assumes ISSM owns PETSc initialization/finalization inside the coupled job

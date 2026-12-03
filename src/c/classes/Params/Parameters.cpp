@@ -13,6 +13,7 @@
 #include <vector>
 #include <functional>
 #include <algorithm>
+#include <cstdlib>
 #include <iostream>
 
 #include "./Parameters.h"
@@ -803,12 +804,21 @@ void ToolkitsOptionsFromAnalysis(Parameters* parameters,int analysis_type){ /*{{
 		#if (_PETSC_MINOR_>=7)
 		PetscOptionsClear(NULL);
 		int ierr = PetscOptionsInsertString(NULL,options);
+		/* ISSM replaces the PETSc options database for every analysis.  Restore
+		 * explicitly requested profiling options after the analysis options so
+		 * PETSc can emit its aggregate log when the embedded model finalizes. */
+		const char* environment_options = std::getenv("PETSC_OPTIONS");
+		if(!ierr && environment_options && environment_options[0] != '\0')
+			ierr = PetscOptionsInsertString(NULL,environment_options);
 		//int ierr = PetscOptionsInsertString(NULL,"-mat_type mpiaij -ksp_type preonly -pc_type lu -pc_factor_mat_solver_package mumps -mat_mumps_icntl_14 120 -mat_mumps_icntl_28 2 -mat_mumps_icntl_29 2");
 		//int ierr = PetscOptionsInsertString(NULL,"-mat_type mpiaij -ksp_type preonly -pc_type lu -pc_factor_mat_solver_package mumps -mat_mumps_icntl_14 120");
 		#else
 		PetscOptionsSetFromOptions();
 		PetscOptionsClear();
 		int ierr = PetscOptionsInsertString(options);
+		const char* environment_options = std::getenv("PETSC_OPTIONS");
+		if(!ierr && environment_options && environment_options[0] != '\0')
+			ierr = PetscOptionsInsertString(environment_options);
 		#endif
 
 		if(ierr) _error_("Could not enter PETSc options");

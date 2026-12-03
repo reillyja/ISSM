@@ -69,7 +69,9 @@ void solutionsequence_nonlinear(FemModel* femmodel,bool conserve_loads){
 		if(femmodel->loads->numrifts){
 			AllocateSystemMatricesx(&Kff,&Kfs,&df,&pf,femmodel);
 		}
+		femmodel->profiler->Start(MATRIXASSEMBLY);
 		SystemMatricesx(&Kff,&Kfs,&pf,&df,NULL,femmodel, true);
+		femmodel->profiler->Stop(MATRIXASSEMBLY);
 		CreateNodalConstraintsx(&ys,femmodel->nodes);
 		Reduceloadx(pf, Kfs, ys);
 		femmodel->profiler->Start(SOLVER);

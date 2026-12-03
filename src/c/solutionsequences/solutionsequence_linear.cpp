@@ -20,7 +20,9 @@ void solutionsequence_linear(FemModel* femmodel){
 
 	/*Recover parameters: */
 	femmodel->UpdateConstraintsx();
+	femmodel->profiler->Start(MATRIXASSEMBLY);
 	SystemMatricesx(&Kff,&Kfs,&pf,&df,NULL,femmodel);
+	femmodel->profiler->Stop(MATRIXASSEMBLY);
 	CreateNodalConstraintsx(&ys,femmodel->nodes);
 	Reduceloadx(pf, Kfs, ys); delete Kfs;
 
